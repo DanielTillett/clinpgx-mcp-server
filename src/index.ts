@@ -7,13 +7,14 @@
  * drug labels, and variant information.
  */
 
+import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
-import axios, { AxiosInstance, AxiosError } from 'axios';
+import axios from 'axios';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -32,261 +33,6 @@ function err(msg: string) {
   };
 }
 
-// ---------------------------------------------------------------------------
-// API client
-// ---------------------------------------------------------------------------
-
-const BASE_URL = 'https://api.pharmgkb.org/v1';
-
-const api: AxiosInstance = axios.create({
-  baseURL: BASE_URL,
-  timeout: 30000,
-  headers: {
-    Accept: 'application/json',
-    'User-Agent': 'ClinPGx-MCP-Server/1.0.0',
-  },
-});
-
-// ---------------------------------------------------------------------------
-// Method handlers
-// ---------------------------------------------------------------------------
-
-async function getGene(args: Record<string, unknown>) {
-  const symbol = args.gene as string | undefined;
-  if (!symbol) return err('gene is required');
-
-  const res = await api.get('/data/gene', { params: { symbol } });
-  const data = res.data.data;
-
-  return txt({
-    total: Array.isArray(data) ? data.length : 1,
-    results: data,
-  });
-}
-
-async function searchGenes(args: Record<string, unknown>) {
-  const query = args.gene as string | undefined;
-  if (!query) return err('gene is required (search query)');
-
-  const limit = (args.limit as number) || 25;
-  const res = await api.get('/data/gene', {
-    params: { view: 'max', name: query },
-  });
-  const data = Array.isArray(res.data.data) ? res.data.data : [res.data.data];
-
-  return txt({
-    total: data.length,
-    showing: Math.min(limit, data.length),
-    results: data.slice(0, limit),
-  });
-}
-
-async function getChemical(args: Record<string, unknown>) {
-  const name = args.drug as string | undefined;
-  if (!name) return err('drug is required');
-
-  const res = await api.get('/data/chemical', { params: { name } });
-  const data = res.data.data;
-
-  return txt({
-    total: Array.isArray(data) ? data.length : 1,
-    results: data,
-  });
-}
-
-async function getGeneDrugPairs(args: Record<string, unknown>) {
-  const limit = (args.limit as number) || 25;
-  const res = await api.get('/data/guideline', { params: { view: 'min' } });
-  let data = Array.isArray(res.data.data) ? res.data.data : [res.data.data];
-
-  // Filter by gene if provided
-  const gene = args.gene as string | undefined;
-  if (gene) {
-    data = data.filter((d: any) =>
-      d.genes?.some((g: any) =>
-        g.symbol?.toLowerCase() === gene.toLowerCase() ||
-        g.name?.toLowerCase().includes(gene.toLowerCase())
-      )
-    );
-  }
-
-  // Filter by drug if provided
-  const drug = args.drug as string | undefined;
-  if (drug) {
-    data = data.filter((d: any) =>
-      d.chemicals?.some((c: any) =>
-        c.name?.toLowerCase().includes(drug.toLowerCase())
-      )
-    );
-  }
-
-  return txt({
-    total: data.length,
-    showing: Math.min(limit, data.length),
-    results: data.slice(0, limit),
-  });
-}
-
-async function getGuidelines(args: Record<string, unknown>) {
-  const source = args.source as string | undefined;
-  if (!source) return err('source is required ("CPIC" or "DPWG")');
-
-  const limit = (args.limit as number) || 25;
-  const res = await api.get('/data/guideline', {
-    params: { source, view: 'min' },
-  });
-  let data = Array.isArray(res.data.data) ? res.data.data : [res.data.data];
-
-  // Filter by gene if provided
-  const gene = args.gene as string | undefined;
-  if (gene) {
-    data = data.filter((d: any) =>
-      d.genes?.some((g: any) =>
-        g.symbol?.toLowerCase() === gene.toLowerCase() ||
-        g.name?.toLowerCase().includes(gene.toLowerCase())
-      )
-    );
-  }
-
-  // Filter by drug if provided
-  const drug = args.drug as string | undefined;
-  if (drug) {
-    data = data.filter((d: any) =>
-      d.chemicals?.some((c: any) =>
-        c.name?.toLowerCase().includes(drug.toLowerCase())
-      )
-    );
-  }
-
-  return txt({
-    total: data.length,
-    showing: Math.min(limit, data.length),
-    results: data.slice(0, limit),
-  });
-}
-
-async function getAlleles(args: Record<string, unknown>) {
-  const symbol = args.gene as string | undefined;
-  if (!symbol) return err('gene is required');
-
-  // Step 1: resolve gene symbol to PharmGKB ID
-  const geneRes = await api.get('/data/gene', { params: { symbol } });
-  const geneData = geneRes.data.data;
-  const geneRecord = Array.isArray(geneData) ? geneData[0] : geneData;
-
-  if (!geneRecord || !geneRecord.id) {
-    return err(`Gene "${symbol}" not found in PharmGKB`);
-  }
-
-  const pharmgkbId = geneRecord.id;
-
-  // Step 2: fetch alleles using PharmGKB ID
-  const res = await api.get(`/data/gene/${pharmgkbId}/alleles`);
-  const data = res.data.data;
-
-  const limit = (args.limit as number) || 25;
-  const alleles = Array.isArray(data) ? data : [data];
-
-  return txt({
-    gene: symbol,
-    pharmgkb_id: pharmgkbId,
-    total: alleles.length,
-    showing: Math.min(limit, alleles.length),
-    alleles: alleles.slice(0, limit),
-  });
-}
-
-async function getClinicalAnnotations(args: Record<string, unknown>) {
-  const limit = (args.limit as number) || 25;
-  const res = await api.get('/data/clinicalAnnotation', {
-    params: { view: 'min' },
-  });
-  let data = Array.isArray(res.data.data) ? res.data.data : [res.data.data];
-
-  // Filter by gene if provided
-  const gene = args.gene as string | undefined;
-  if (gene) {
-    data = data.filter((d: any) =>
-      d.genes?.some((g: any) =>
-        g.symbol?.toLowerCase() === gene.toLowerCase() ||
-        g.name?.toLowerCase().includes(gene.toLowerCase())
-      ) ||
-      JSON.stringify(d).toLowerCase().includes(gene.toLowerCase())
-    );
-  }
-
-  // Filter by drug if provided
-  const drug = args.drug as string | undefined;
-  if (drug) {
-    data = data.filter((d: any) =>
-      d.chemicals?.some((c: any) =>
-        c.name?.toLowerCase().includes(drug.toLowerCase())
-      ) ||
-      JSON.stringify(d).toLowerCase().includes(drug.toLowerCase())
-    );
-  }
-
-  return txt({
-    total: data.length,
-    showing: Math.min(limit, data.length),
-    results: data.slice(0, limit),
-  });
-}
-
-async function getDrugLabels(args: Record<string, unknown>) {
-  const limit = (args.limit as number) || 25;
-  const res = await api.get('/data/drugLabel', {
-    params: { view: 'min' },
-  });
-  let data = Array.isArray(res.data.data) ? res.data.data : [res.data.data];
-
-  // Filter by gene if provided
-  const gene = args.gene as string | undefined;
-  if (gene) {
-    data = data.filter((d: any) =>
-      d.genes?.some((g: any) =>
-        g.symbol?.toLowerCase() === gene.toLowerCase() ||
-        g.name?.toLowerCase().includes(gene.toLowerCase())
-      ) ||
-      JSON.stringify(d).toLowerCase().includes(gene.toLowerCase())
-    );
-  }
-
-  // Filter by drug if provided
-  const drug = args.drug as string | undefined;
-  if (drug) {
-    data = data.filter((d: any) =>
-      d.chemicals?.some((c: any) =>
-        c.name?.toLowerCase().includes(drug.toLowerCase())
-      ) ||
-      d.name?.toLowerCase().includes(drug.toLowerCase())
-    );
-  }
-
-  return txt({
-    total: data.length,
-    showing: Math.min(limit, data.length),
-    results: data.slice(0, limit),
-  });
-}
-
-async function searchVariants(args: Record<string, unknown>) {
-  const rsid = args.rsid as string | undefined;
-  if (!rsid) return err('rsid is required (e.g., "rs4244285")');
-
-  const res = await api.get('/data/variant', { params: { symbol: rsid } });
-  const data = res.data.data;
-
-  return txt({
-    total: Array.isArray(data) ? data.length : 1,
-    results: data,
-  });
-}
-
-// ---------------------------------------------------------------------------
-// Server setup
-// ---------------------------------------------------------------------------
-
 const METHODS = [
   'get_gene',
   'search_genes',
@@ -299,112 +45,448 @@ const METHODS = [
   'search_variants',
 ] as const;
 
+type Method = (typeof METHODS)[number];
+type Args = {
+  method: Method;
+  gene?: string;
+  drug?: string;
+  source?: 'CPIC' | 'DPWG';
+  rsid?: string;
+  limit?: number;
+  offset?: number;
+};
+type Row = Record<string, unknown>;
+const api = axios.create({
+  baseURL: 'https://api.clinpgx.org/v1/data/',
+  timeout: 30000,
+  headers: {
+    Accept: 'application/json',
+    'User-Agent': 'ClinPGx-MCP-Server/1.0.0',
+  },
+});
+
+// ClinPGx permits two requests per second across all concurrent tool calls.
+let slot = Promise.resolve();
+let lastStart = -Infinity;
+async function pace() {
+  const ready = slot.then(async () => {
+    const wait = 510 - (performance.now() - lastStart);
+    if (wait > 0)
+      await new Promise((resolve) => setTimeout(resolve, Math.ceil(wait)));
+    lastStart = performance.now();
+  });
+  slot = ready;
+  await ready;
+}
+
+function isRow(value: unknown): value is Row {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+function rows(value: unknown, context: string): Row[] {
+  if (!Array.isArray(value) || !value.every(isRow))
+    throw new Error(`Invalid ${context} response`);
+  return value;
+}
+function string(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim())
+    throw new Error('Missing or invalid ClinPGx field');
+  return value.trim();
+}
+function matches(value: unknown, target: string) {
+  return string(value).toLowerCase() === target.toLowerCase();
+}
+
+async function lookup(
+  resource: string,
+  params: Record<string, string>,
+  view = 'base',
+) {
+  await pace();
+  const res = await api.get(resource, {
+    params: { view, ...params },
+    validateStatus: (status) => status === 200 || status === 404,
+  });
+  const body = res.data;
+  if (res.status === 404) {
+    if (
+      body?.status === 'fail' &&
+      body.data?.errors?.length === 1 &&
+      body.data.errors[0]?.message === 'No results matching criteria.'
+    )
+      return [];
+    throw new Error(`ClinPGx endpoint unavailable: ${resource} (HTTP 404)`);
+  }
+  if (body?.status !== 'success')
+    throw new Error(`ClinPGx ${resource} did not return a successful response`);
+  const data = rows(body.data, `ClinPGx ${resource}`);
+  if (
+    data.some(
+      (item) =>
+        !(
+          (typeof item.id === 'string' && item.id.trim()) ||
+          Number.isSafeInteger(item.id)
+        ),
+    )
+  )
+    throw new Error(`Invalid ClinPGx ${resource} identifier`);
+  return data;
+}
+
+async function genes(query: string, byName = false) {
+  if (!byName || !/\s/.test(query)) {
+    // ClinPGx matches symbols case-sensitively. Some approved symbols include lower-case letters.
+    const upper = query.toUpperCase();
+    const preferred = upper.replace(/^(C(?:\d+|X|Y))ORF(?=\d)/, '$1orf');
+    const candidates =
+      /[a-z]/.test(query) && /[A-Z]/.test(query)
+        ? [query, preferred]
+        : [preferred, query];
+    for (const symbol of new Set(candidates)) {
+      const data = await lookup('gene', { symbol }, 'max');
+      const exact = data.filter((r) => matches(r.symbol, symbol));
+      if (exact.length) return exact;
+    }
+    if (!byName) return [];
+  }
+  return (await lookup('gene', { name: query }, 'max')).filter((r) =>
+    matches(r.name, query),
+  );
+}
+
+async function chemicals(drug: string) {
+  // Chemical names on the API are case-sensitive, including mixed-case names.
+  for (const name of new Set([drug, drug.toLowerCase()])) {
+    const result = (await lookup('chemical', { name })).filter((r) =>
+      matches(r.name, drug),
+    );
+    if (result.length) return result;
+  }
+  return [];
+}
+
+function uniqueId(data: Row[], kind: string) {
+  if (data.length !== 1) throw new Error(`Ambiguous ClinPGx ${kind}`);
+  const id = string(data[0].id);
+  if (!/^PA\d+$/.test(id)) throw new Error(`Invalid ClinPGx ${kind} accession`);
+  return id;
+}
+
+function page(data: Row[], args: Args) {
+  const offset = args.offset ?? 0;
+  const results = data.slice(offset, offset + (args.limit ?? 25));
+  return {
+    total: data.length,
+    offset,
+    showing: results.length,
+    has_more: offset + results.length < data.length,
+    results,
+  };
+}
+
+async function alleles(args: Args) {
+  const hits = await genes(args.gene!);
+  if (!hits.length) throw new Error(`Gene ${args.gene} not found in ClinPGx`);
+  const pharmgkb_id = uniqueId(hits, 'gene');
+  const gene = string(hits[0].symbol);
+  const offset = args.offset ?? 0;
+  const limit = args.limit ?? 25;
+  // The ClinPGx gene endpoint has no allele collection. Use CPIC's own table.
+  const res = await axios.get('https://api.cpicpgx.org/v1/allele', {
+    params: {
+      genesymbol: `eq.${gene}`,
+      select:
+        'id,genesymbol,name,functionalstatus,clinicalfunctionalstatus,activityvalue,clinicalfunctionalsubstrate,version',
+      order: 'name.asc,id.asc',
+      limit,
+      offset,
+    },
+    headers: { Accept: 'application/json', Prefer: 'count=exact' },
+    timeout: 30000,
+    validateStatus: (s) => s === 200 || s === 206 || s === 416,
+  });
+  const range = String(res.headers['content-range'] ?? '').match(
+    /^(?:(\d+)-(\d+)|\*)\/(\d+)$/,
+  );
+  if (!range) throw new Error('Missing CPIC allele count');
+  const total = Number(range[3]);
+  if (res.status === 416 && (res.data?.code !== 'PGRST103' || offset < total))
+    throw new Error('Unexpected CPIC range error');
+  const items = res.status === 416 ? [] : rows(res.data, 'CPIC allele');
+  if (
+    !Number.isSafeInteger(total) ||
+    items.length !== Math.min(limit, Math.max(total - offset, 0)) ||
+    (items.length
+      ? Number(range[1]) !== offset ||
+        Number(range[2]) !== offset + items.length - 1
+      : range[1] !== undefined) ||
+    items.some(
+      (r) =>
+        r.genesymbol !== gene ||
+        typeof r.name !== 'string' ||
+        !r.name.trim() ||
+        !Number.isSafeInteger(r.id),
+    )
+  )
+    throw new Error('Inconsistent CPIC allele page');
+  return {
+    gene,
+    pharmgkb_id,
+    source: 'CPIC',
+    total,
+    offset,
+    showing: items.length,
+    has_more: offset + items.length < total,
+    alleles: items,
+  };
+}
+
+async function annotations(args: Args) {
+  const summary = args.method === 'get_clinical_annotations';
+  const label = args.method === 'get_drug_labels';
+  const guideline = !summary && !label;
+  const gene = args.gene;
+  const params: Record<string, string> = {};
+  if (args.source) params.source = args.source.toLowerCase();
+  if (args.rsid) params['location.fingerprint'] = args.rsid.toLowerCase();
+  if (gene) {
+    const hits = await genes(gene);
+    if (!hits.length)
+      throw new Error('Unresolved gene filter. Check the ClinPGx symbol.');
+    const id = uniqueId(hits, 'gene');
+    if (guideline) params['relatedGenes.accessionId'] = id;
+    else
+      params[summary ? 'location.genes.symbol' : 'relatedGenes.symbol'] =
+        string(hits[0].symbol);
+  }
+  if (args.drug) {
+    const hits = await chemicals(args.drug);
+    if (!hits.length)
+      throw new Error(
+        'Unresolved drug filter. Check the exact ClinPGx chemical name.',
+      );
+    params['relatedChemicals.accessionId'] = uniqueId(hits, 'chemical');
+  }
+  const resource = summary
+    ? 'summaryAnnotation'
+    : label
+      ? 'label'
+      : 'guidelineAnnotation';
+  const data = await lookup(resource, params);
+  const results: Row[] = [];
+  let excludedRetired = 0;
+  for (const item of data) {
+    if (args.source && !matches(item.source, args.source)) continue;
+    const location = isRow(item.location) ? item.location : undefined;
+    const relatedGenes = rows(
+      summary ? location?.genes : item.relatedGenes,
+      'related genes',
+    );
+    const relatedChemicals = rows(item.relatedChemicals, 'related chemicals');
+    if (
+      gene &&
+      !relatedGenes.some(
+        (g) =>
+          matches(g.symbol, gene) &&
+          (!guideline || g.id === params['relatedGenes.accessionId']),
+      )
+    )
+      continue;
+    if (
+      args.drug &&
+      !relatedChemicals.some(
+        (c) =>
+          c.id === params['relatedChemicals.accessionId'] &&
+          matches(c.name, args.drug!),
+      )
+    )
+      continue;
+    if (
+      args.rsid &&
+      !matches(location?.displayName, args.rsid) &&
+      !rows(location?.linkedObjects, 'variant links').some(
+        (v) => v.objCls === 'Variant' && matches(v.symbol, args.rsid!),
+      )
+    )
+      continue;
+    // Retired records can still carry positive recommendation flags.
+    if (item.retirementReason != null || item.retired === true) {
+      excludedRetired++;
+      continue;
+    }
+    const base = {
+      id: item.id,
+      record_url: `https://api.clinpgx.org/v1/data/${resource}/${encodeURIComponent(String(item.id))}?view=base`,
+      name: item.name,
+      relatedGenes,
+      relatedChemicals,
+    };
+    if (summary) {
+      results.push({
+        ...base,
+        accessionId: item.accessionId,
+        location: location?.displayName,
+        levelOfEvidence: item.levelOfEvidence,
+        types: item.types,
+        relatedChemicalsLogic: item.relatedChemicalsLogic,
+      });
+    } else {
+      results.push({
+        ...base,
+        source: string(item.source),
+        literature: rows(item.literature ?? [], 'literature').map((entry) => ({
+          title: entry.title,
+          url: entry._sameAs ?? entry.fullTextUrl ?? null,
+        })),
+        dosingInformation: item.dosingInformation,
+        ...(label
+          ? { testing: item.testing, biomarkerStatus: item.biomarkerStatus }
+          : { recommendation: item.recommendation }),
+      });
+    }
+  }
+  return { ...page(results, args), excluded_retired: excludedRetired };
+}
+
+async function run(args: Args) {
+  switch (args.method) {
+    case 'get_gene':
+    case 'search_genes':
+      return page(
+        await genes(args.gene!, args.method === 'search_genes'),
+        args,
+      );
+    case 'get_chemical':
+      return page(await chemicals(args.drug!), args);
+    case 'get_alleles':
+      return alleles(args);
+    case 'search_variants': {
+      const symbol = args.rsid!.toLowerCase();
+      const data = await lookup('variant/', { symbol }, 'max');
+      return page(
+        data.filter((r) => matches(r.symbol, symbol)),
+        args,
+      );
+    }
+    default:
+      return annotations(args);
+  }
+}
+
+const filters = ['gene', 'drug'];
+const required: Record<Method, string[]> = {
+  get_gene: ['gene'],
+  search_genes: ['gene'],
+  get_chemical: ['drug'],
+  get_alleles: ['gene'],
+  get_guidelines: ['source'],
+  get_gene_drug_pairs: [],
+  get_drug_labels: [],
+  get_clinical_annotations: [],
+  search_variants: ['rsid'],
+};
+const methodRules = METHODS.map((method) => {
+  const keys = required[method];
+  const alternatives =
+    method === 'get_clinical_annotations' ? [...filters, 'rsid'] : filters;
+  const allowed = ['method', ...keys, 'limit', 'offset'];
+  if (!keys.length || method === 'get_guidelines')
+    allowed.push(...alternatives);
+  return {
+    if: { required: ['method'], properties: { method: { const: method } } },
+    then: {
+      required: ['method', ...keys],
+      additionalProperties: false,
+      properties: Object.fromEntries(allowed.map((k) => [k, {}])),
+      ...(!keys.length
+        ? { anyOf: alternatives.map((key) => ({ required: [key] })) }
+        : {}),
+    },
+  };
+});
+const inputSchema = {
+  type: 'object' as const,
+  required: ['method'],
+  additionalProperties: false,
+  properties: {
+    method: { type: 'string', enum: [...METHODS] },
+    gene: {
+      type: 'string',
+      pattern: '\\S',
+      maxLength: 200,
+      description: 'Gene symbol. search_genes also accepts an exact full name.',
+    },
+    drug: {
+      type: 'string',
+      pattern: '\\S',
+      maxLength: 240,
+      description: 'Exact ClinPGx chemical name',
+    },
+    source: { type: 'string', enum: ['CPIC', 'DPWG'] },
+    rsid: { type: 'string', pattern: '^[rR][sS][1-9][0-9]*$', maxLength: 32 },
+    limit: {
+      type: 'integer',
+      minimum: 1,
+      maximum: 100,
+      description: 'Page size, default 25',
+    },
+    offset: {
+      type: 'integer',
+      minimum: 0,
+      maximum: 2147483647,
+      description: 'Zero-based offset, default 0',
+    },
+  },
+};
+const validate = new AjvJsonSchemaValidator().getValidator({
+  ...inputSchema,
+  allOf: methodRules,
+});
 const server = new Server(
   { name: 'clinpgx-server', version: '1.0.0' },
   { capabilities: { tools: {} } },
 );
-
 server.setRequestHandler(ListToolsRequestSchema, async () => ({
   tools: [
     {
       name: 'clinpgx_data',
+      inputSchema,
+      _meta: { methodRules },
       description:
-        'Query the ClinPGx / PharmGKB pharmacogenomics database for gene-drug interactions, clinical annotations, CPIC/DPWG guidelines, alleles, drug labels, and variant information. Choose a method and supply its parameters.',
-      inputSchema: {
-        type: 'object' as const,
-        properties: {
-          method: {
-            type: 'string',
-            enum: METHODS as unknown as string[],
-            description: [
-              'get_gene - Get gene info by symbol (e.g., CYP2D6) including pharmacogenomic annotations',
-              'search_genes - Search genes by name/keyword',
-              'get_chemical - Get drug/chemical info by name (e.g., warfarin)',
-              'get_gene_drug_pairs - Get gene-drug pair guidelines, optionally filtered by gene or drug',
-              'get_guidelines - Get CPIC or DPWG guidelines (source required)',
-              'get_alleles - Get alleles for a gene (resolves symbol to PharmGKB ID automatically)',
-              'get_clinical_annotations - Get clinical annotations, optionally filtered by gene or drug',
-              'get_drug_labels - Get pharmacogenomic drug labels from FDA/EMA',
-              'search_variants - Search variant by rsID (e.g., rs4244285)',
-            ].join('\n'),
-          },
-          gene: {
-            type: 'string',
-            description:
-              'Gene symbol (e.g., CYP2D6, CYP2C19, VKORC1). Used by get_gene, search_genes, get_alleles, and as filter for guidelines/annotations/labels.',
-          },
-          drug: {
-            type: 'string',
-            description:
-              'Drug name (e.g., warfarin, codeine, tamoxifen). Used by get_chemical and as filter for guidelines/annotations/labels.',
-          },
-          rsid: {
-            type: 'string',
-            description: 'Variant rsID (e.g., rs4244285). Used by search_variants.',
-          },
-          source: {
-            type: 'string',
-            enum: ['CPIC', 'DPWG'],
-            description: 'Guideline source for get_guidelines: "CPIC" or "DPWG".',
-          },
-          limit: {
-            type: 'integer',
-            description: 'Max results to return (default: 25).',
-          },
-        },
-        required: ['method'],
-      },
+        'Query public ClinPGx annotations, not patient-specific guidance. get_gene, search_genes and get_alleles (CPIC allele table) require gene. get_chemical requires drug. search_variants requires rsid. get_guidelines needs source with optional gene and drug. get_gene_drug_pairs and get_drug_labels need gene or drug. get_clinical_annotations needs gene, drug or rsid. Filters combine. Results are reference records.',
     },
   ],
 }));
-
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
-  if (request.params.name !== 'clinpgx_data') {
-    return err(`Unknown tool: ${request.params.name}`);
-  }
-
-  const args = (request.params.arguments ?? {}) as Record<string, unknown>;
-  const method = args.method as string;
-
+  if (request.params.name !== 'clinpgx_data') return err('Unknown tool');
+  const args = Object.fromEntries(
+    Object.entries(request.params.arguments ?? {}).map(([k, v]) => [
+      k,
+      typeof v === 'string' ? v.trim() : v,
+    ]),
+  );
+  const result = validate(args);
+  if (!result.valid) return err(result.errorMessage);
+  if (
+    args.gene &&
+    args.method !== 'search_genes' &&
+    !/^[a-zA-Z0-9][a-zA-Z0-9.-]*$/.test(String(args.gene))
+  )
+    return err('Expected a gene symbol');
   try {
-    switch (method) {
-      case 'get_gene':
-        return await getGene(args);
-      case 'search_genes':
-        return await searchGenes(args);
-      case 'get_chemical':
-        return await getChemical(args);
-      case 'get_gene_drug_pairs':
-        return await getGeneDrugPairs(args);
-      case 'get_guidelines':
-        return await getGuidelines(args);
-      case 'get_alleles':
-        return await getAlleles(args);
-      case 'get_clinical_annotations':
-        return await getClinicalAnnotations(args);
-      case 'get_drug_labels':
-        return await getDrugLabels(args);
-      case 'search_variants':
-        return await searchVariants(args);
-      default:
-        return err(`Unknown method: ${method}. Valid: ${METHODS.join(', ')}`);
+    return txt(await run(args as Args));
+  } catch (e) {
+    if (axios.isAxiosError(e)) {
+      const service = e.config?.url?.startsWith('https://api.cpicpgx.org/')
+        ? 'CPIC'
+        : 'ClinPGx';
+      const status = e.response?.status;
+      if (status === 429)
+        return err(`${service} rate limit reached (HTTP 429). Retry later.`);
+      return err(
+        `${service} request failed (${status ? 'HTTP ' + status : (e.code ?? 'network error')})`,
+      );
     }
-  } catch (e: unknown) {
-    const axErr = e as AxiosError;
-    if (axErr.response) {
-      return err(`PharmGKB API ${axErr.response.status}: ${axErr.response.statusText}`);
-    }
-    return err(e instanceof Error ? e.message : String(e));
+    return err(e instanceof Error ? e.message : 'Invalid response');
   }
 });
-
-async function main() {
-  const transport = new StdioServerTransport();
-  await server.connect(transport);
-  console.error('ClinPGx MCP Server running on stdio');
-}
-
-main().catch((e) => {
-  console.error('Server error:', e);
-  process.exit(1);
-});
+await server.connect(new StdioServerTransport());
