@@ -134,6 +134,8 @@ function page(data, args) {
     const offset = args.offset ?? 0;
     const results = data.slice(offset, offset + (args.limit ?? 25));
     return {
+        total_basis: 'Matching ClinPGx records after filtering, before pagination',
+        excluded_retired: 0,
         total: data.length,
         offset,
         showing: results.length,
@@ -183,6 +185,7 @@ async function alleles(args) {
     return {
         gene,
         pharmgkb_id,
+        total_basis: 'CPIC Content-Range',
         source: 'CPIC',
         total,
         offset,

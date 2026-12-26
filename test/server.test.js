@@ -45,6 +45,7 @@ test('looks up exact symbols, names and rsIDs concurrently within the rate limit
 });
 test('matches both accessions before paginating guideline records', async () => {
   const first = await call('get_gene_drug_pairs', { ...both, limit: 1 });
+  assert.match(first.total_basis, /before pagination/);
   assert.equal(first.total, 2);
   assert.equal(first.excluded_retired, 1);
   assert.equal(first.results[0].id, 'PA3');
@@ -92,6 +93,7 @@ test('checks the CPIC page and keeps zero activity values', async () => {
   assert.equal(first.pharmgkb_id, 'PA1');
   assert.equal(first.source, 'CPIC');
   assert.equal(first.alleles[0].activityvalue, '0');
+  assert.equal(first.total_basis, 'CPIC Content-Range');
   assert.equal(first.total, 3);
   assert.equal(first.has_more, true);
   const last = await call('get_alleles', { ...args, offset: 2 });
