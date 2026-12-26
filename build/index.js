@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { calls, callSignal } from './call-scope.js';
+import { setTimeout as delayForSlot } from 'node:timers/promises';
 /**
  * ClinPGx (PharmGKB) MCP Server
  * Single-tool server providing access to pharmacogenomics data:
@@ -47,13 +49,16 @@ const api = axios.create({
 let slot = Promise.resolve();
 let lastStart = -Infinity;
 async function pace() {
+    const signal = callSignal();
     const ready = slot.then(async () => {
-        const wait = 510 - (performance.now() - lastStart);
-        if (wait > 0)
-            await new Promise((resolve) => setTimeout(resolve, Math.ceil(wait)));
+        signal?.throwIfAborted();
+        let remaining;
+        while ((remaining = lastStart + 510 - performance.now()) > 0)
+            await delayForSlot(Math.ceil(remaining), undefined, { signal });
+        signal?.throwIfAborted();
         lastStart = performance.now();
     });
-    slot = ready;
+    slot = ready.catch(() => { });
     await ready;
 }
 function isRow(value) {
@@ -75,6 +80,7 @@ function matches(value, target) {
 async function lookup(resource, params, view = 'base') {
     await pace();
     const res = await api.get(resource, {
+        signal: callSignal(),
         params: { view, ...params },
         validateStatus: (status) => status === 200 || status === 404,
     });
@@ -153,6 +159,7 @@ async function alleles(args) {
     const limit = args.limit ?? 25;
     // The ClinPGx gene endpoint has no allele collection. Use CPIC's own table.
     const res = await axios.get('https://api.cpicpgx.org/v1/allele', {
+        signal: callSignal(),
         params: {
             genesymbol: `eq.${gene}`,
             select: 'id,genesymbol,name,functionalstatus,clinicalfunctionalstatus,activityvalue,clinicalfunctionalsubstrate,version',
@@ -383,7 +390,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
         },
     ],
 }));
-server.setRequestHandler(CallToolRequestSchema, async (request) => {
+server.setRequestHandler(CallToolRequestSchema, async (request, extra) => calls.run(extra.signal, async () => {
     if (request.params.name !== 'clinpgx_data')
         return err('Unknown tool');
     const args = Object.fromEntries(Object.entries(request.params.arguments ?? {}).map(([k, v]) => [
@@ -412,5 +419,5 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         }
         return err(e instanceof Error ? e.message : 'Invalid response');
     }
-});
+}));
 await server.connect(new StdioServerTransport());
